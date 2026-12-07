@@ -1,5 +1,6 @@
 """
-Aproximación numérica de PVI de primer orden con Euler simple y Euler modificado (Heun).
+Aproximación numérica de PVI de primer orden con Euler simple, Euler modificado (Heun),
+Runge-Kutta de 2° orden (punto medio) y Runge-Kutta de 4° orden.
 
         dy/dx = f(x, y),     y(x0) = y0,     x en [x0, xf]
 
@@ -10,6 +11,8 @@ Ambos métodos salen de truncar la serie de Taylor de y alrededor de x_n:
   * Euler simple  : conserva solo el término lineal              -> error global O(h)
   * Heun          : aproxima el término cuadrático promediando
                     la pendiente al inicio y al final del paso   -> error global O(h^2)
+  * RK2 (p. medio): usa la pendiente a la mitad del paso         -> error global O(h^2)
+  * RK4           : promedio ponderado de 4 pendientes            -> error global O(h^4)
 
 Uso:          python euler_heun.py
 Requisitos:   pip install sympy numpy pandas matplotlib tabulate
@@ -64,6 +67,7 @@ if TEMA == "oscuro":
         "legend.facecolor": "#2a2a2a", "legend.edgecolor": "#5a5a5a",
     })
     COLOR_EXACTA, COLOR_EULER, COLOR_HEUN = "#f2f2f2", "#ff7b6b", "#4fc3f7"
+    COLOR_RK2, COLOR_RK4 = "#81c784", "#ce93d8"
     MAPA_H = (plt.cm.plasma, 0.35, 0.95)   # colormap y rango usados para distinguir los h
 else:
     plt.rcParams.update({
@@ -71,6 +75,7 @@ else:
         "grid.color": "#b0b0b0", "grid.linestyle": "--", "grid.alpha": 0.6,
     })
     COLOR_EXACTA, COLOR_EULER, COLOR_HEUN = "#111111", "#d62728", "#1f77b4"
+    COLOR_RK2, COLOR_RK4 = "#2ca02c", "#9467bd"
     MAPA_H = (plt.cm.viridis, 0.0, 0.85)
 
 # (f(x, y), y_exacta(x), x0, y0, xf, [h])
@@ -279,35 +284,96 @@ def euler_modificado(f_num, x0, y0, h, N):
     return xs, ys
 
 
+def rk2_punto_medio(f_num, x0, y0, h, N):
+    """Runge-Kutta de 2° orden, variante del punto medio.
+
+        k1      = f(x_n, y_n)                    pendiente al inicio del paso
+        k2      = f(x_n + h/2, y_n + (h/2) k1)   pendiente a la mitad del paso
+        y_{n+1} = y_n + h k2                     avanza con la pendiente media
+
+    Regresa los arreglos (x_n, y_n), n = 0..N.
+    """
+    xs = np.empty(N + 1)
+    ys = np.empty(N + 1)
+    xs[0], ys[0] = x0, y0
+    for n in range(N):
+        xs[n + 1] = x0 + (n + 1) * h
+        k1 = f_num(xs[n], ys[n])
+        k2 = f_num(xs[n] + h / 2, ys[n] + (h / 2) * k1)
+        ys[n + 1] = ys[n] + h * k2
+    return xs, ys
+
+
+def rk4(f_num, x0, y0, h, N):
+    """Runge-Kutta clásico de 4° orden.
+
+        k1      = f(x_n,       y_n)
+        k2      = f(x_n + h/2, y_n + (h/2) k1)
+        k3      = f(x_n + h/2, y_n + (h/2) k2)
+        k4      = f(x_n + h,   y_n + h k3)
+        y_{n+1} = y_n + (h/6)(k1 + 2 k2 + 2 k3 + k4)
+
+    Regresa los arreglos (x_n, y_n), n = 0..N.
+    """
+    xs = np.empty(N + 1)
+    ys = np.empty(N + 1)
+    xs[0], ys[0] = x0, y0
+    for n in range(N):
+        xs[n + 1] = x0 + (n + 1) * h
+        k1 = f_num(xs[n], ys[n])
+        k2 = f_num(xs[n] + h / 2, ys[n] + (h / 2) * k1)
+        k3 = f_num(xs[n] + h / 2, ys[n] + (h / 2) * k2)
+        k4 = f_num(xs[n + 1], ys[n] + h * k3)
+        ys[n + 1] = ys[n] + (h / 6) * (k1 + 2 * k2 + 2 * k3 + k4)
+    return xs, ys
+
+
+# Columna -> función; este orden se usa en tablas, gráficas y resumen
+METODOS = {
+    "Euler Simple": euler_simple,
+    "Heun": euler_modificado,
+    "RK2": rk2_punto_medio,
+    "RK4": rk4,
+}
+
+
 def resolver(f, ye, x0, y0, xf, h):
-    """Aplica ambos métodos con un h y regresa la tabla de resultados y errores absolutos."""
+    """Aplica cada método de METODOS con un h; regresa la tabla de resultados y errores."""
     f_num = sp.lambdify((x, y), f, "math")
     ye_num = sp.lambdify(x, ye, "math")
     N = int(round((xf - x0) / h))
+    aproximaciones = {}
     try:
-        xs, y_euler = euler_simple(f_num, x0, y0, h, N)
-        _, y_heun = euler_modificado(f_num, x0, y0, h, N)
+        for nombre, metodo in METODOS.items():
+            xs, aproximaciones[nombre] = metodo(f_num, x0, y0, h, N)
         y_exacta = np.array([float(ye_num(xi)) for xi in xs])
     except (ArithmeticError, ValueError) as e:
         raise ValidacionError(f"Falló la evaluación numérica con h = {h}: {e}")
-    if not (np.all(np.isfinite(y_euler)) and np.all(np.isfinite(y_heun))):
-        raise ValidacionError(f"La aproximación diverge (valores no finitos) con h = {h}.")
+    for nombre, ys in aproximaciones.items():
+        if not np.all(np.isfinite(ys)):
+            raise ValidacionError(
+                f"La aproximación de {nombre} diverge (valores no finitos) con h = {h}.")
 
-    return pd.DataFrame({
-        "Paso": np.arange(N + 1),
-        "x": xs,
-        "Euler Simple": y_euler,
-        "Heun": y_heun,
-        "Solución Exacta": y_exacta,
-        "Error Euler": np.abs(y_exacta - y_euler),
-        "Error Heun": np.abs(y_exacta - y_heun),
-    })
+    # "Euler Simple" -> "Error Euler"; los demás conservan su nombre ("Error Heun", ...)
+    errores = {f"Error {nombre.split()[0]}": np.abs(y_exacta - ys)
+               for nombre, ys in aproximaciones.items()}
+    return pd.DataFrame({"Paso": np.arange(N + 1), "x": xs, **aproximaciones,
+                         "Solución Exacta": y_exacta, **errores})
 
 
 # --- Salida: tablas y gráficas ----------------------------------------------
 
 FORMATOS = {"Paso": "{:d}", "x": "{:.4f}", "Euler Simple": "{:.6f}", "Heun": "{:.6f}",
-            "Solución Exacta": "{:.6f}", "Error Euler": "{:.3e}", "Error Heun": "{:.3e}"}
+            "RK2": "{:.6f}", "RK4": "{:.6f}", "Solución Exacta": "{:.6f}",
+            "Error Euler": "{:.3e}", "Error Heun": "{:.3e}", "Error RK2": "{:.3e}", "Error RK4": "{:.3e}"}
+
+# Estilo de cada método en las gráficas: (color, marcador, línea, etiqueta en la leyenda)
+ESTILOS = {
+    "Euler Simple": (COLOR_EULER, "o", "--", "Euler Simple"),
+    "Heun": (COLOR_HEUN, "s", ":", "Euler Modificado (Heun)"),
+    "RK2": (COLOR_RK2, "^", "-.", "RK2 (punto medio)"),
+    "RK4": (COLOR_RK4, "D", "-", "RK4"),
+}
 
 
 def imprimir_tabla(df, h):
@@ -325,7 +391,7 @@ def imprimir_tabla(df, h):
 
 
 def graficar(df, f, ye, h, num_ec):
-    """Genera y guarda la figura de un h: solución exacta continua y los puntos de Euler y Heun."""
+    """Genera y guarda la figura de un h: solución exacta continua y los puntos de cada método."""
     x_fino = np.linspace(df["x"].iloc[0], df["x"].iloc[-1], 500)
     df_continua = pd.DataFrame({"x": x_fino, "Solución analítica": evaluar_en_malla(ye, x_fino).real})
 
@@ -333,10 +399,9 @@ def graficar(df, f, ye, h, num_ec):
     # Marcadores más chicos cuando hay muchos puntos para que no tapen la curva exacta
     tam = 5 if len(df) <= 25 else 3.5
     df_continua.plot(x="x", y="Solución analítica", ax=ax, color=COLOR_EXACTA, linewidth=2)
-    df.plot(x="x", y="Euler Simple", ax=ax, color=COLOR_EULER, marker="o",
-            linestyle="--", linewidth=1, markersize=tam)
-    df.plot(x="x", y="Heun", ax=ax, color=COLOR_HEUN, marker="s",
-            linestyle=":", linewidth=1, markersize=tam, label="Euler Modificado (Heun)")
+    for metodo, (color, marcador, linea, etiqueta) in ESTILOS.items():
+        df.plot(x="x", y=metodo, ax=ax, color=color, marker=marcador, linestyle=linea,
+                linewidth=1, markersize=tam, label=etiqueta)
 
     ax.set_title(rf"Ecuación {num_ec}:  $\frac{{dy}}{{dx}} = {sp.latex(f)}$,   h = {h:g}", fontsize=13)
     ax.set_xlabel("x")
@@ -359,7 +424,7 @@ def graficar(df, f, ye, h, num_ec):
 def graficar_convergencia(resultados, f, ye, num_ec):
     """Superpone todos los h de una ecuación para comparar la convergencia.
 
-    Un panel por método (Euler | Heun) con la misma escala en y; el color va de
+    Un panel por método (cuadrícula 2x2) con la misma escala en y; el color va de
     tenue (h grande) a intenso (h pequeño) para que se vea cómo cada método se
     acerca a la solución analítica al refinar la malla.
     """
@@ -369,8 +434,9 @@ def graficar_convergencia(resultados, f, ye, num_ec):
     x_fino = np.linspace(resultados[pasos[0]]["x"].iloc[0], resultados[pasos[0]]["x"].iloc[-1], 500)
     df_continua = pd.DataFrame({"x": x_fino, "Solución analítica": evaluar_en_malla(ye, x_fino).real})
 
-    fig, ejes = plt.subplots(1, 2, figsize=(14, 5.5), sharey=True)
-    for ax, metodo, titulo in zip(ejes, ("Euler Simple", "Heun"), ("Euler simple", "Euler modificado (Heun)")):
+    fig, ejes = plt.subplots(2, 2, figsize=(14, 10), sharey=True)
+    for ax, metodo in zip(ejes.flat, METODOS):
+        titulo = ESTILOS[metodo][3]
         df_continua.plot(x="x", y="Solución analítica", ax=ax, color=COLOR_EXACTA, linewidth=2.2, zorder=10)
         for h, color in zip(pasos, colores):
             df = resultados[h]
@@ -411,22 +477,19 @@ def procesar(num_ec, f, ye, x0, y0, xf, pasos):
         fig, ruta = graficar(df, f, ye, h, num_ec)
         figuras.append(fig)
         print(f"  Gráfica guardada en: {ruta}")
-        resumen.append({
-            "h": h,
-            "Error máx. Euler": df["Error Euler"].max(),
-            "Error máx. Heun": df["Error Heun"].max(),
-            "Error en xf Euler": df["Error Euler"].iloc[-1],
-            "Error en xf Heun": df["Error Heun"].iloc[-1],
-        })
+        columnas_error = [c for c in df.columns if c.startswith("Error")]
+        resumen.append({"h": h, "N": len(df) - 1,
+                        **{f"{c} máx.": df[c].max() for c in columnas_error},
+                        **{f"{c} en xf": df[c].iloc[-1] for c in columnas_error}})
 
     fig, ruta = graficar_convergencia(resultados, f, ye, num_ec)
     figuras.append(fig)
     print(f"\n  Gráfica comparativa de convergencia: {ruta}")
 
-    # Al reducir h a la mitad, el error de Euler debería bajar ~1/2 y el de Heun ~1/4
+    # Al reducir h a la mitad, el error debería bajar ~1/2 (Euler), ~1/4 (Heun, RK2) y ~1/16 (RK4)
     print(f"\n  Resumen de errores — Ecuación {num_ec}")
-    print(tabulate(pd.DataFrame(resumen), headers="keys", tablefmt="fancy_grid",
-                   showindex=False, floatfmt=("g", ".3e", ".3e", ".3e", ".3e")))
+    print(tabulate(resumen, headers="keys", tablefmt="fancy_grid",
+                   showindex=False, floatfmt=("g", "d") + (".3e",) * 8))
     return figuras
 
 
@@ -440,7 +503,7 @@ def construir_problema(f_txt, ye_txt, x0, y0, xf, pasos):
 
 
 def main():
-    print("MÉTODOS DE EULER SIMPLE Y EULER MODIFICADO (HEUN)")
+    print("MÉTODOS DE EULER SIMPLE, EULER MODIFICADO (HEUN), RK2 Y RK4")
     print("  1) Ingresar ecuaciones manualmente")
     print("  2) Cargar los 4 ejercicios de la tabla")
     opcion = input("Opción [1/2]: ").strip()
